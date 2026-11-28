@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useSettingsStore } from '../../store/useSettingsStore'
-import { API_PROTOCOLS, API_PRESETS, buildEndpointUrl } from '../../lib/llm/providers'
+import { API_PROTOCOLS, API_PRESETS } from '../../lib/llm/providers'
 import { testConnection } from '../../lib/llm/client'
 import type { ConnectionTestResult } from '../../lib/llm/client'
 import { useDialogFlash } from '../../hooks/useDialogFlash'
@@ -45,7 +45,6 @@ export function ApiKeyDialog() {
   if (!show) return null
 
   const activeProtocol = API_PROTOCOLS.find((p) => p.id === selectedProtocol) || API_PROTOCOLS[0]
-  const resolvedEndpoint = buildEndpointUrl(inputBaseUrl, selectedProtocol)
 
   const handleApplyPreset = (preset: (typeof API_PRESETS)[number]) => {
     setSelectedProtocol(preset.protocol)

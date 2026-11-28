@@ -64,51 +64,6 @@
   --radius: 6px;
 }
 
-[data-website-theme="zen-whitespace"] {
-  --app-bg: #f8f9f8;
-  --app-surface: #ffffff;
-  --app-border: #d1d5db;
-  --app-accent: #4a5d52;
-  --app-accent-light: #f0f4f1;
-  --app-accent-text: #3a4a40;
-  --app-text: #1a2a20;
-  --app-text-secondary: #4a5d52;
-  --app-text-tertiary: #8a9a8f;
-  --app-hover: #f8f9f8;
-  --app-active: #e7e9e7;
-  --radius: 14px;
-}
-
-[data-website-theme="moyu-ticket"] {
-  --app-bg: #059669;
-  --app-surface: #ffffff;
-  --app-border: #a7f3d0;
-  --app-accent: #059669;
-  --app-accent-light: #a7f3d0;
-  --app-accent-text: #047857;
-  --app-text: #111827;
-  --app-text-secondary: #374151;
-  --app-text-tertiary: #6b7280;
-  --app-hover: #f0fdf4;
-  --app-active: #d1fae5;
-  --radius: 4px;
-}
-
-[data-website-theme="olive-journal"] {
-    --app-bg: #1e1f23;
-  --app-surface: #ffffff;
-  --app-border: #d6d3d1;
-  --app-accent: #1e1f23;
-  --app-accent-light: #d6d3d1;
-  --app-accent-text: #ed7b2f;
-  --app-text: #1c1917;
-  --app-text-secondary: #44403c;
-  --app-text-tertiary: #78716c;
-  --app-hover: #fafaf9;
-  --app-active: #e7e5e4;
-  --radius: 8px;
-}
-
 * {
   box-sizing: border-box;
 }

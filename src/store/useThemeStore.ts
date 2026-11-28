@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { ThemeMeta, CustomTheme } from '../types'
-import { BUILTIN_THEMES } from '../lib/themes/builtin'
+import { BUILTIN_THEMES, invalidateThemeCache } from '../lib/themes/builtin'
 import { getCustomThemes, deleteCustomTheme as deleteCustomThemeDb } from '../lib/storage/customThemes'
 
 interface ThemeState {
@@ -24,6 +24,14 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
 
   loadCustomThemes: async () => {
     const customs = await getCustomThemes()
+    const currentId = get().selectedThemeId
+    const exists = [...BUILTIN_THEMES, ...customs].some((t) => t.id === currentId)
+    if (!exists) {
+      const fallbackId = BUILTIN_THEMES[0].id
+      localStorage.setItem('gzh_selected_theme', fallbackId)
+      set({ customThemes: customs, selectedThemeId: fallbackId })
+      return
+    }
     set({ customThemes: customs })
   },
 
@@ -42,13 +50,21 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
   },
 
   deleteCustomTheme: async (id: string) => {
+    const target = get().customThemes.find((t) => t.id === id)
     await deleteCustomThemeDb(id)
-    const state = get()
-    // 如果删除的是当前选中的主题，切回第一个内置主题
-    if (state.selectedThemeId === id) {
-      set({ selectedThemeId: BUILTIN_THEMES[0].id })
+    if (target?.componentFile) {
+      invalidateThemeCache(target.componentFile)
     }
-    set({ customThemes: state.customThemes.filter((t) => t.id !== id) })
+    const state = get()
+    const nextCustomThemes = state.customThemes.filter((t) => t.id !== id)
+    // 如果删除的是当前选中的主题，切回第一个内置主题并同步持久化
+    if (state.selectedThemeId === id) {
+      const fallbackId = BUILTIN_THEMES[0].id
+      localStorage.setItem('gzh_selected_theme', fallbackId)
+      set({ selectedThemeId: fallbackId, customThemes: nextCustomThemes })
+      return
+    }
+    set({ customThemes: nextCustomThemes })
   },
 
   getAllThemes: () => {

@@ -61,6 +61,10 @@ export const BUILTIN_THEMES: ThemeMeta[] = [
 
 const themeFileCache: Record<string, string> = {}
 
+export function invalidateThemeCache(fileName: string): void {
+  delete themeFileCache[fileName]
+}
+
 export async function loadThemeComponentLibrary(fileName: string): Promise<string> {
   if (themeFileCache[fileName]) {
     return themeFileCache[fileName]

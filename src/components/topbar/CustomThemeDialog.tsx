@@ -1,33 +1,45 @@
 import { useState, useRef, useEffect } from "react"
 import { useSettingsStore } from "../../store/useSettingsStore"
 import { useThemeStore } from "../../store/useThemeStore"
-import { streamChat, estimateTokens } from "../../lib/llm/client"
+import { streamChat } from "../../lib/llm/client"
 import { buildCustomThemePrompt } from "../../lib/llm/promptBuilder"
 import type { CustomThemeParams } from "../../lib/llm/promptBuilder"
-import { saveCustomTheme, themeNameToFileId } from "../../lib/storage/customThemes"
+import { saveCustomTheme } from "../../lib/storage/customThemes"
 import { loadThemeGeneratorInstructions } from "../../lib/themes/builtin"
 import { extractThemePreviewHtml } from "../../lib/markdown/render"
 import { useDialogFlash } from "../../hooks/useDialogFlash"
-import type { CustomTheme, StreamStatus, ApiKeyConfig } from "../../types"
+import type { StreamStatus, ApiKeyConfig } from "../../types"
 
 type Tab = "text" | "image"
+
+const GENERATE_STEPS = [
+  { key: "准备中" },
+  { key: "生成主题" },
+  { key: "完成" },
+]
+
+function addNowrapToScrollContainers(html: string): string {
+  return html.replace(/style=(["'])([^"']*)\1/gi, (_m, quote: string, styleVal: string) => {
+    if (!/overflow-x\s*:\s*scroll/i.test(styleVal) || /white-space\s*:\s*nowrap/i.test(styleVal)) {
+      return `style=${quote}${styleVal}${quote}`
+    }
+    const next = styleVal.replace(/overflow-x\s*:\s*scroll\s*;?/gi, 'overflow-x:scroll;white-space:nowrap;')
+    return `style=${quote}${next}${quote}`
+  })
+}
 
 export function CustomThemeDialog() {
   const show = useSettingsStore((s) => s.showCustomThemeDialog)
   const setShow = useSettingsStore((s) => s.setShowCustomThemeDialog)
   const setShowApiKeyDialog = useSettingsStore((s) => s.setShowApiKeyDialog)
   const setShowBalanceAlert = useSettingsStore((s) => s.setShowBalanceAlert)
+  const isKeyValid = useSettingsStore((s) => s.isKeyValid)
   const addCustomTheme = useThemeStore((s) => s.addCustomTheme)
   const selectTheme = useThemeStore((s) => s.selectTheme)
 
   const [tab, setTab] = useState<Tab>("text")
   const [prompt, setPrompt] = useState("")
-  const [imageName, setImageName] = useState("")
   const [imageBase64, setImageBase64] = useState<string | undefined>(undefined)
-  const [imgThemeName, setImgThemeName] = useState("")
-  const [imgThemeColor, setImgThemeColor] = useState("")
-  const [imgThemeScene, setImgThemeScene] = useState("")
-  const [imgDescription, setImgDescription] = useState("")
   const [status, setStatus] = useState<StreamStatus>("idle")
   const [progress, setProgress] = useState("")
   const [stepLabel, setStepLabel] = useState("")
@@ -41,6 +53,16 @@ export function CustomThemeDialog() {
   const previewLastTsRef = useRef(0)
   const { ref: panelRef, backdropProps } = useDialogFlash<HTMLDivElement>(show)
 
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort()
+      if (previewTimerRef.current !== null) {
+        window.clearTimeout(previewTimerRef.current)
+        previewTimerRef.current = null
+      }
+    }
+  }, [])
+
   // 节流 + 尾随防抖更新预览：
   // 纯 debounce 在快速流式下会被无限重置，导致预览长时间空白；
   // 这里保证至少每 delay ms 刷新一次，流式停顿后也补一次最终态。
@@ -49,16 +71,17 @@ export function CustomThemeDialog() {
     const elapsed = now - previewLastTsRef.current
     if (previewLastTsRef.current === 0 || elapsed >= delay) {
       previewLastTsRef.current = now
-      if (previewTimerRef.current) {
+      if (previewTimerRef.current !== null) {
         window.clearTimeout(previewTimerRef.current)
         previewTimerRef.current = null
       }
       setPreviewSrcDoc(extractThemePreviewHtml(html))
     } else {
-      if (previewTimerRef.current) {
+      if (previewTimerRef.current !== null) {
         window.clearTimeout(previewTimerRef.current)
       }
       previewTimerRef.current = window.setTimeout(() => {
+        previewTimerRef.current = null
         previewLastTsRef.current = Date.now()
         setPreviewSrcDoc(extractThemePreviewHtml(html))
       }, delay - elapsed)
@@ -87,10 +110,8 @@ export function CustomThemeDialog() {
   }, [previewSrcDoc])
 
   if (!show) return null
-  const config = useSettingsStore.getState().getApiKeyConfig()
-  const hasAnyKey = !!config
   // 图片模式需要图片；文字模式需要描述
-  const canGenerate = hasAnyKey && (
+  const canGenerate = isKeyValid && (
     tab === "image" ? !!imageBase64 : prompt.trim().length > 0
   )
 
@@ -106,7 +127,7 @@ export function CustomThemeDialog() {
         img.onerror = () => reject(new Error("解析图片失败"))
         img.onload = () => {
           const MAX_EDGE = 1024
-          let { width, height } = img
+          const { width, height } = img
           const scale = Math.min(1, MAX_EDGE / Math.max(width, height))
           if (scale >= 1 && file.size <= 300 * 1024) {
             // 小图直接用原图，避免无谓压缩
@@ -132,6 +153,7 @@ export function CustomThemeDialog() {
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
+    e.target.value = ""
     if (!file) return
     if (file.size > 4 * 1024 * 1024) {
       setError("图片文件大小不能超过4MB")
@@ -140,31 +162,29 @@ export function CustomThemeDialog() {
     compressImage(file)
       .then((dataUrl) => {
         setImageBase64(dataUrl)
-        setImageName(file.name)
         setError("")
       })
       .catch(() => setError("图片处理失败，请换一张试试"))
   }
 
-  /** AI 分析描述 → 提取全部主题参数 */
-
-
   const handleGenerate = async () => {
-    // 使用当前选中的模型（选谁用谁，不再按 tab 自动切换供应商）
     const renderConfig: ApiKeyConfig | null = useSettingsStore.getState().getApiKeyConfig()
     if (!renderConfig) { setShowApiKeyDialog(true); return }
 
     setStatus("streaming")
+    setStepLabel("准备中")
     setProgress("加载 Skill 规则...")
     setGeneratedHtml("")
+    setPreviewSrcDoc("")
+    previewLastTsRef.current = 0
     setError("")
-    setStepLabel("")
 
     let themeGenInstructions = ""
     try {
       themeGenInstructions = await loadThemeGeneratorInstructions()
     } catch {
       setStatus("error")
+      setStepLabel("")
       setError("无法加载主题生成器规则文件，请刷新页面后重试")
       return
     }
@@ -173,10 +193,10 @@ export function CustomThemeDialog() {
 
     const genParams: CustomThemeParams = tab === "image"
       ? {
-          name: imgThemeName || "",
-          color: imgThemeColor || "",
-          scene: imgThemeScene || "",
-          description: imgDescription || "",
+          name: "",
+          color: "",
+          scene: "",
+          description: "",
           referenceImageBase64: imageBase64,
         }
       : {
@@ -188,23 +208,13 @@ export function CustomThemeDialog() {
 
     try {
       const { messages } = await buildCustomThemePrompt(genParams, themeGenInstructions)
-      const inputTokens = messages.reduce(
-        (sum, m) => sum + estimateTokens(typeof m.content === "string" ? m.content : JSON.stringify(m.content)),
-        0,
-      )
-      setProgress(`发送请求...`)
-      setStepLabel("🎨  生成主题")
-
-
+      setProgress("发送请求...")
+      setStepLabel("生成主题")
 
       const controller = new AbortController()
       abortRef.current = controller
 
       let fullHtml = ""
-      // 元信息提取缓存：已提取到的字段不再重复匹配（避免每次 token 都对全文跑 6 个正则）
-      let metaName = ""
-      let metaColor = ""
-      let metaScene = ""
       await streamChat(
         renderConfig,
         messages as Parameters<typeof streamChat>[1],
@@ -215,39 +225,24 @@ export function CustomThemeDialog() {
             setGeneratedHtml(fullHtml)
             // 预览节流更新（200ms 一次），避免 iframe 全量重载卡死主线程
             schedulePreviewUpdate(fullHtml)
-            // 实时提取模型生成的主题元信息（只在开头提取一次，提取到后跳过）
-            // theme-generator.md 输出格式：<!-- THEME-NAME: xxx --><!-- THEME-COLOR: #xxx --><!-- THEME-SCENE: xxx -->
-            // 同时兼容旧的小写格式 <!-- theme: xxx --><!-- color: #xxx -->
-            if (!metaName) {
-              const nm = fullHtml.match(/<!--\s*THEME-NAME:\s*(.+?)\s*-->/i) || fullHtml.match(/<!--\s*theme:\s*(.+?)\s*-->/i)
-              if (nm && nm[1].trim()) { metaName = nm[1].trim(); setImgThemeName(metaName) }
-            }
-            if (!metaColor) {
-              const cm = fullHtml.match(/<!--\s*THEME-COLOR:\s*(.+?)\s*-->/i) || fullHtml.match(/<!--\s*color:\s*(.+?)\s*-->/i)
-              if (cm && cm[1].trim()) { metaColor = cm[1].trim(); setImgThemeColor(metaColor) }
-            }
-            if (!metaScene) {
-              const sm = fullHtml.match(/<!--\s*THEME-SCENE-TAGS:\s*(.+?)\s*-->/i) || fullHtml.match(/<!--\s*scene:\s*(.+?)\s*-->/i)
-              if (sm && sm[1].trim()) { metaScene = sm[1].trim(); setImgThemeScene(metaScene) }
-            }
           },
           onDone: (finalHtml) => {
-            const clean = finalHtml
-              .trim()
-              // 去掉微信不支持的 overflow-x:auto/overflow:auto
-              .replace(/overflow-x:\s*auto;?/gi, '')
-              .replace(/overflow:\s*auto;?/gi, '')
-              // 对 overflow-x:scroll 容器，如果缺少 white-space:nowrap 则补充
-              .replace(/overflow-x:\s*scroll;?/gi, (match) =>
-                match.includes('white-space:nowrap') ? match : match.replace('scroll', 'scroll;white-space:nowrap')
-              )
+            const clean = addNowrapToScrollContainers(
+              finalHtml
+                .trim()
+                // 去掉微信不支持的 overflow-x:auto/overflow:auto
+                .replace(/overflow-x:\s*auto;?/gi, '')
+                .replace(/overflow:\s*auto;?/gi, '')
+            )
             setGeneratedHtml(clean)
             // 完成时立即刷新最终预览（不等防抖）
-            if (previewTimerRef.current) {
+            if (previewTimerRef.current !== null) {
               window.clearTimeout(previewTimerRef.current)
+              previewTimerRef.current = null
             }
             setPreviewSrcDoc(extractThemePreviewHtml(clean, { isFinal: true }))
             setStatus("done")
+            setStepLabel("")
             setProgress(`完成 · ${clean.length} 字符`)
           },
           onError: (err) => {
@@ -259,6 +254,7 @@ export function CustomThemeDialog() {
               setShowBalanceAlert(true, `密钥无效:${providerName}`)
             }
             setStatus("error")
+            setStepLabel("")
             setError(err.message)
           },
         },
@@ -266,6 +262,7 @@ export function CustomThemeDialog() {
       )
     } catch (e) {
       setStatus("error")
+      setStepLabel("")
       setError(e instanceof Error ? e.message : "未知错误")
     }
   }
@@ -276,7 +273,6 @@ export function CustomThemeDialog() {
     // 从 LLM 生成的注释提取主题元信息（<!-- theme: xxx --><!-- color: #xxx -->...）
     // theme-generator.md 的生成提示词输出本身不含 <span leaf="">——按 skill 规范，leaf 包裹在"转换为标准主题库"阶段补
     // 这里 Web 项目直接把生成结果存为 componentLibrary，所以保存前自动补 <span leaf=""> 包裹
-
     const extractComment = (p: RegExp): string => { const m = generatedHtml.match(p); return m ? m[1].trim() : "" }
 
     // theme-generator.md 输出格式：<!-- THEME-NAME --><!-- THEME-COLOR --><!-- THEME-SCENE-TAGS -->
@@ -287,22 +283,22 @@ export function CustomThemeDialog() {
     const savedScene = extractComment(/<!--\s*THEME-SCENE-TAGS:\s*(.+?)\s*-->/i) || extractComment(/<!--\s*scene:\s*(.+?)\s*-->/i) || "自定义风格"
     const savedDesc = extractComment(/<!--\s*THEME-DESCRIPTION:\s*(.+?)\s*-->/i) || extractComment(/<!--\s*desc:\s*(.+?)\s*-->/i)
 
-    // 补 <span leaf=""> 包裹：只处理 ```html 代码块内的 HTML
-    // 1. 提取所有 ```html 代码块
-    // 2. 对每个代码块补 leaf：把文字节点（有内容的）用 <span leaf=""> 包裹
-    // 3. 装饰性空元素内部补 <span leaf=""><br></span>
+    // 补 <span leaf=""> 包裹：只处理 ```html 代码块内的 HTML，排除已带 leaf 属性的 span
     const codeBlockRegex = /```html\s*\n([\s\S]*?)```/g
     const safeHtml = generatedHtml.replace(codeBlockRegex, (_, html: string) => {
       let patched = html
-      // 装饰性空元素（<span ...></span> 内部无内容）补 <span leaf=""><br></span>
-      patched = patched.replace(/(<span[^>]*>)\s*(<\/span>)/g, '$1<span leaf=""><br></span>$2')
-      // 文字节点：把 <span style="..." >文字</span> 里的「文字」用 <span leaf=""> 包起来
-      // 已经有 <span leaf=""> 的不重复包
-      patched = patched.replace(/(<span[^>]*>)\s*((?!<span leaf)[^<][^<]*?)\s*(<\/span>)/g,
-        (_, open: string, text: string, close: string) => `${open}<span leaf="">${text}</span>${close}`)
+      // 装饰性空元素（<span ...></span> 内部无内容且非 leaf）补 <span leaf=""><br></span>
+      patched = patched.replace(/(<span(?![^>]*\bleaf\b)[^>]*>)\s*(<\/span>)/gi, '$1<span leaf=""><br></span>$2')
+      // 文字节点：把 <span style="...">文字</span> 里的「文字」用 <span leaf=""> 包起来，跳过已有 leaf
+      patched = patched.replace(
+        /(<span(?![^>]*\bleaf\b)[^>]*>)\s*((?!<span\b[^>]*\bleaf\b)[^<]+?)\s*(<\/span>)/gi,
+        (_, open: string, text: string, close: string) => `${open}<span leaf="">${text}</span>${close}`,
+      )
       // <p>文字</p> → <p><span leaf="">文字</span></p>
-      patched = patched.replace(/(<p[^>]*>)\s*((?!<span leaf)[^<][^<]*?)\s*(<\/p>)/g,
-        (_, open: string, text: string, close: string) => `${open}<span leaf="">${text}</span>${close}`)
+      patched = patched.replace(
+        /(<p[^>]*>)\s*((?!<span\b[^>]*\bleaf\b)[^<]+?)\s*(<\/p>)/gi,
+        (_, open: string, text: string, close: string) => `${open}<span leaf="">${text}</span>${close}`,
+      )
       // 去掉微信不支持的 position 值
       patched = patched.replace(/position\s*:\s*(fixed|absolute|sticky)\s*;?/gi, "")
       return "```html\n" + patched + "```"
@@ -330,18 +326,15 @@ export function CustomThemeDialog() {
   }
 
   const resetForm = () => {
-    if (previewTimerRef.current) {
+    if (previewTimerRef.current !== null) {
       window.clearTimeout(previewTimerRef.current)
       previewTimerRef.current = null
     }
+    previewLastTsRef.current = 0
+    if (fileInputRef.current) fileInputRef.current.value = ""
     setTab("text")
     setPrompt("")
     setImageBase64(undefined)
-    setImageName("")
-    setImgThemeName("")
-    setImgThemeColor("")
-    setImgThemeScene("")
-    setImgDescription("")
     setGeneratedHtml("")
     setPreviewSrcDoc("")
     setStatus("idle")
@@ -349,6 +342,8 @@ export function CustomThemeDialog() {
     setStepLabel("")
     setError("")
   }
+
+  const activeStepIdx = stepLabel === "准备中" ? 0 : stepLabel === "生成主题" ? 1 : -1
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center dialog-scrim" {...backdropProps}>
@@ -398,7 +393,7 @@ export function CustomThemeDialog() {
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-6 py-4">
-          {!config ? (
+          {!isKeyValid ? (
             <div className="flex flex-col items-center gap-4 py-10 text-center">
               <div className="rounded-xl bg-app-accent-light px-5 py-3">
                 <p className="text-sm font-medium text-app-accent-text">请先配置模型 API Key</p>
@@ -421,7 +416,13 @@ export function CustomThemeDialog() {
                 {imageBase64 ? (
                   <div className="space-y-3">
                     <img src={imageBase64} alt="参考图" className="w-full max-h-[300px] rounded-lg border border-app-border object-contain bg-app-hover" />
-                    <button onClick={() => { setImageBase64(undefined); setImageName("") }} className="cursor-pointer rounded-lg border border-app-border px-3 py-1.5 text-xs text-red-400 transition hover:bg-red-50">
+                    <button
+                      onClick={() => {
+                        setImageBase64(undefined)
+                        if (fileInputRef.current) fileInputRef.current.value = ""
+                      }}
+                      className="cursor-pointer rounded-lg border border-app-border px-3 py-1.5 text-xs text-red-400 transition hover:bg-red-50"
+                    >
                       移除图片
                     </button>
                   </div>
@@ -486,37 +487,41 @@ export function CustomThemeDialog() {
             <div className="flex items-center gap-3">
               {status === "streaming" && (
                 <>
-                  {/* 步骤点 - 随着进度变化 */}
+                  {/* 步骤点 */}
                   <div className="flex items-center gap-1.5">
-                    {[
-                      { key: "解析中", icon: "📋" },
-                      { key: stepLabel.includes("分析图片") ? "🎨分析图片" : "🎨", icon: stepLabel.includes("分析图片") ? "🖼️" : "🎨" },
-                      { key: "完成", icon: "✅" },
-                    ].map((s, i) => (
-                      <div key={i} className="flex items-center gap-1">
-                        <span className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] transition-all duration-500 ${
-                          (stepLabel === "准备中" && i === 0) || (stepLabel.includes("分析图片") && i === 1) || (stepLabel.includes("生成主题") && (i === 1 || i === 2))
-                            ? 'scale-110 opacity-100'
-                            : i === 0 ? 'opacity-100' : 'opacity-30'
-                        } ${stepLabel.includes("生成主题") && i === 1 ? 'bg-app-accent text-white' : ''}`}>
-                          {i === 0 ? "1" : i === 1 ? "2" : "3"}
-                        </span>
-                        {(stepLabel === "准备中" && i === 0) || (stepLabel.includes("分析图片") && i === 1) || (stepLabel.includes("生成主题") && (i === 1 || i === 2)) ? (
-                          <span className="flex items-center gap-1 text-[10px] font-medium text-app-text">
-                            <span className="animate-spin text-[8px]">⚡</span>
-                            {s.key}
+                    {GENERATE_STEPS.map((s, i) => {
+                      const isCurrent = i === activeStepIdx
+                      const isDone = activeStepIdx > i
+                      return (
+                        <div key={s.key} className="flex items-center gap-1">
+                          <span
+                            className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] transition-all duration-500 ${
+                              isCurrent
+                                ? 'scale-110 bg-app-accent text-white opacity-100'
+                                : isDone
+                                  ? 'bg-app-accent-light text-app-accent-text opacity-100'
+                                  : 'opacity-30'
+                            }`}
+                          >
+                            {i + 1}
                           </span>
-                        ) : i < 2 ? (
-                          <span className="text-[10px] text-app-text-tertiary">{s.key}</span>
-                        ) : null}
-                        {i < 2 && <span className="mx-1 text-app-text-tertiary text-[8px]">→</span>}
-                      </div>
-                    ))}
+                          {isCurrent ? (
+                            <span className="flex items-center gap-1 text-[10px] font-medium text-app-text">
+                              <span className="animate-spin text-[8px]">⚡</span>
+                              {s.key}
+                            </span>
+                          ) : i < GENERATE_STEPS.length - 1 ? (
+                            <span className="text-[10px] text-app-text-tertiary">{s.key}</span>
+                          ) : null}
+                          {i < GENERATE_STEPS.length - 1 && <span className="mx-1 text-app-text-tertiary text-[8px]">→</span>}
+                        </div>
+                      )
+                    })}
                   </div>
                   {/* 进度条 */}
                   <div className="w-20 h-1 rounded-full bg-app-border overflow-hidden">
                     <div className={`h-full rounded-full bg-app-accent transition-all duration-700 ${
-                      stepLabel === "准备中" ? "w-1/4" : stepLabel.includes("分析图片") ? "w-1/2" : "w-3/4"
+                      activeStepIdx === 0 ? "w-1/4" : "w-3/4"
                     }`} />
                   </div>
                   <span className="text-[10px] text-app-text-tertiary">{progress}</span>

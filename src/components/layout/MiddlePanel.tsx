@@ -60,7 +60,7 @@ export function MiddlePanel() {
 
   const selectedThemeId = useThemeStore((s) => s.selectedThemeId)
   const getAllThemes = useThemeStore((s) => s.getAllThemes)
-  const getHtmlRenderConfig = useSettingsStore((s) => s.getHtmlRenderConfig)
+  const getApiKeyConfig = useSettingsStore((s) => s.getApiKeyConfig)
   const [dotCount, setDotCount] = useState(0)
   const [toolbarExpanded, setToolbarExpanded] = useState(() => {
     try {
@@ -80,7 +80,7 @@ export function MiddlePanel() {
   const historyIdx = useRef(0)
   const isUndoingRef = useRef(false)
 
-    // 撤销历史\u64a4\u9500\u5386\u53f2
+  // 撤销历史
   const prevMarkdown = useRef(markdown)
   useEffect(() => {
     if (isUndoingRef.current) {
@@ -133,11 +133,11 @@ export function MiddlePanel() {
     setMarkdown(hist[idx + 1])
   }
 
-const handleTypeset = async () => {
+  const handleTypeset = async () => {
     try {
       if (!markdown.trim()) return
 
-      const config = getHtmlRenderConfig()
+      const config = getApiKeyConfig()
       if (!config) {
         useSettingsStore.getState().setShowApiKeyDialog(true)
         return
@@ -160,8 +160,8 @@ const handleTypeset = async () => {
       setGeneratedHtml("")
 
       let themeLib: string
-      if (!theme.isBuiltin && "componentLibrary" in theme && theme.componentLibrary) {
-        themeLib = (theme as any).componentLibrary
+      if (!theme.isBuiltin && "componentLibrary" in theme && typeof theme.componentLibrary === "string" && theme.componentLibrary) {
+        themeLib = theme.componentLibrary
       } else {
         themeLib = await loadThemeComponentLibrary(theme.componentFile)
       }
@@ -172,12 +172,6 @@ const handleTypeset = async () => {
       ])
 
       setStreamStatus("streaming", "构建提示词...")
-
-      // 详细诊断 theme 对象
-      console.log("[DIY] theme:", JSON.stringify({ id: theme.id, name: theme.name, type: typeof theme, nameType: typeof theme.name }))
-      if (typeof theme.name !== "string") {
-        throw new Error(`theme.name 异常: type=${typeof theme.name}, value=${JSON.stringify(theme.name)}`)
-      }
 
       const { messages } = await buildTypesetPrompt(
         markdown,
@@ -203,7 +197,19 @@ const handleTypeset = async () => {
             setGeneratedHtml(fullHtml)
           },
           onDone: (finalHtml, finishReason) => {
-            const cleanHtml = ensureTrailingLineBreak(ensureSpanLeaf(removeUnsupportedWechatCss(fixHalfWidthPunctuation(replaceDatePlaceholders(stripOpeningChitchat(extractHtml(replaceDivWithSection(finalHtml))))))))
+            const cleanHtml = ensureTrailingLineBreak(
+              ensureSpanLeaf(
+                removeUnsupportedWechatCss(
+                  fixHalfWidthPunctuation(
+                    replaceDatePlaceholders(
+                      stripOpeningChitchat(
+                        extractHtml(replaceDivWithSection(finalHtml)),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            )
             setGeneratedHtml(cleanHtml)
 
             const result = validateHtml(cleanHtml)
@@ -266,19 +272,23 @@ const handleTypeset = async () => {
     uploadImage(
       file,
       (url) => {
-        // Markdown 格式插入光标位置，保持滚动位置不变
-        const ta = mdTextareaRef.current
-        if (!ta) return
-        const savedScroll = ta.scrollTop
-        const start = ta.selectionStart
-        const text = markdown
+        // 读取最新 markdown 内容，避免上传期间用户输入被旧闭包覆盖
+        const currentTa = mdTextareaRef.current
+        if (!currentTa) return
+        const savedScroll = currentTa.scrollTop
+        const text = useEditorStore.getState().markdown
+        const start = Math.min(currentTa.selectionStart, text.length)
         const before = text.substring(0, start)
         const after = text.substring(start)
         const imgMd = `\n![](${url})\n`
         const newText = before + imgMd + after
         const cursorPos = start + imgMd.length
         setMarkdown(newText)
-        setTimeout(() => { ta.focus(); ta.setSelectionRange(cursorPos, cursorPos); ta.scrollTop = savedScroll }, 0)
+        setTimeout(() => {
+          currentTa.focus()
+          currentTa.setSelectionRange(cursorPos, cursorPos)
+          currentTa.scrollTop = savedScroll
+        }, 0)
       },
       (msg) => { alert(msg) },
     ).finally(() => {
@@ -286,7 +296,7 @@ const handleTypeset = async () => {
       setMdSpinnerPos(null)
       mdSpinnerBaseRef.current = null
     })
-  }, [markdown, setMarkdown])
+  }, [setMarkdown])
 
   const insertMarkdown = useCallback((syntax: string, sampleText: string) => {
     const ta = mdTextareaRef.current
@@ -309,16 +319,22 @@ const handleTypeset = async () => {
       case "*": newText = before + "*" + insert + "*" + after; cursorPos = start + 1 + insert.length + 1; break
       case "==": newText = before + "==" + insert + "==" + after; cursorPos = start + 2 + insert.length + 2; break
       case "<u>": newText = before + "<u>" + insert + "</u>" + after; cursorPos = start + 3 + insert.length + 4; break
-      case ">": newText = before + "> " + insert.replace("\n", "\n> ") + "\n\n" + after; cursorPos = start + 2; break
-      case "-": newText = before + "- " + insert.replace("\n", "\n- ") + "\n\n" + after; cursorPos = start + 2; break
-      case "1.": newText = before + "1. " + insert.replace("\n", "\n1. ") + "\n\n" + after; cursorPos = start + 3; break
+      case ">": newText = before + "> " + insert.replaceAll("\n", "\n> ") + "\n\n" + after; cursorPos = start + 2; break
+      case "-": newText = before + "- " + insert.replaceAll("\n", "\n- ") + "\n\n" + after; cursorPos = start + 2; break
+      case "1.": {
+        const numbered = insert.split("\n").map((line, i) => `${i + 1}. ${line}`).join("\n")
+        newText = before + numbered + "\n\n" + after
+        cursorPos = start + 3
+        break
+      }
       case "LINK": newText = before + "[" + insert + "](url)" + after; cursorPos = start + 1 + insert.length + 6; break
       case "IMG": newText = before + "![" + insert + "](url)" + after; cursorPos = start + 2 + insert.length + 6; break
-      case "</>":
+      case "</>": {
         const code = insert || "code"
         newText = before + "```\n" + code + "\n```\n\n" + after
         cursorPos = start + 4
         break
+      }
       case "---": newText = before + "\n---\n\n" + after; cursorPos = start + 5; break
       case "~~": newText = before + "~~" + insert + "~~" + after; cursorPos = start + 2 + insert.length + 2; break
       case "`": newText = before + "`" + insert + "`" + after; cursorPos = start + 1 + insert.length + 1; break
@@ -494,11 +510,14 @@ const handleTypeset = async () => {
 /** 裁剪 HTML 字符串，只保留第一个真实标签到最后一个闭合标签之间的内容，
  *  同时剥离 HTML 注释（元信息等，程序内部解析用，不显示在最终渲染里） */
 function stripNonHtmlEdges(html: string): string {
-  let clean = html.replace(/<!--[\s\S]*?-->/g, '').trim()
+  const clean = html.replace(/<!--[\s\S]*?-->/g, '').trim()
   const firstTagIdx = clean.search(/<[a-zA-Z][^>]*>/)
   if (firstTagIdx === -1) return clean
   const lastClose = clean.match(/<\/[a-zA-Z][^>]*>\s*$/)
-  const endIdx = lastClose ? (lastClose.index ?? 0) + lastClose[0].length : clean.lastIndexOf('>')
+  const lastGt = clean.lastIndexOf('>')
+  const endIdx = lastClose
+    ? (lastClose.index ?? 0) + lastClose[0].length
+    : (lastGt !== -1 ? lastGt + 1 : -1)
   if (endIdx <= firstTagIdx) return clean
   return clean.substring(firstTagIdx, endIdx).trim()
 }
@@ -562,12 +581,11 @@ function replaceDatePlaceholders(html: string): string {
     .replace(/\{\{月份\}\}/g, `${year}年${month}月`)
     .replace(/\{\{DATE\}\}/g, today)
     .replace(/\{\{month\}\}/g, `${year}年${month}月`)
-
 }
 
 function replaceDivWithSection(html: string): string {
   return html
-    .replace(/<div(\s[^>]*)?>/gi, (match, attrs) => attrs ? `<section${attrs}>` : '<section>')
+    .replace(/<div(\s[^>]*)?>/gi, (_match, attrs) => attrs ? `<section${attrs}>` : '<section>')
     .replace(/<\/div>/gi, '</section>')
 }
 
@@ -579,7 +597,7 @@ function removeUnsupportedWechatCss(html: string): string {
     // position:absolute 常被模型用来做"卡片左侧序号/角标"（如 <span style="left:16px;top:16px;width:24px;…">）。
     // 微信不支持定位，删掉 position 后若直接变 inline，width/height 失效会导致序号"变扁、换行"。
     // 兜底：删除定位的同时补 display:inline-block，保证圆点尺寸生效、不扁且微信兼容
-    .replace(/(style="[^"]*?)position\s*:\s*absolute\s*;?/gi, (m, prefix: string) =>
+    .replace(/(style="[^"]*?)position\s*:\s*absolute\s*;?/gi, (_m, prefix: string) =>
       prefix + (/(?:^|;)\s*(left|top|width|height)\s*:/.test(prefix) ? 'display:inline-block;' : '')
     )
     .replace(/position\s*:\s*(fixed|sticky)\s*;?/gi, '')
@@ -587,10 +605,14 @@ function removeUnsupportedWechatCss(html: string): string {
     .replace(/overflow-x:\s*auto;?/gi, '')
     .replace(/overflow-y:\s*auto;?/gi, '')
     .replace(/\s*overflow:\s*auto\s*;?/gi, ' ')
-    // 对 overflow-x:scroll 容器，如果缺少 white-space:nowrap 则补充
-    .replace(/overflow-x:\s*scroll;?/gi, (match) =>
-      match.includes('white-space:nowrap') ? match : match.replace('scroll', 'scroll;white-space:nowrap')
-    )
+    // 对 overflow-x:scroll 容器，检查整段 style 属性，缺少 white-space:nowrap 时再补充
+    .replace(/style=(["'])([^"']*)\1/gi, (_match, quote: string, styleVal: string) => {
+      if (!/overflow-x\s*:\s*scroll/i.test(styleVal) || /white-space\s*:\s*nowrap/i.test(styleVal)) {
+        return `style=${quote}${styleVal}${quote}`
+      }
+      const next = styleVal.replace(/overflow-x\s*:\s*scroll\s*;?/gi, 'overflow-x:scroll;white-space:nowrap;')
+      return `style=${quote}${next}${quote}`
+    })
 }
 
 /** 模型可能输出的寒暄/说明性开场白，识别后整段剥离（面向用户的操作提示，不属于正文） */
@@ -658,68 +680,77 @@ function stripOpeningChitchat(html: string): string {
   }
 }
 
-/** 修正正文中的半角标点为全角（仅处理文本节点，不碰 HTML 属性） */
-function fixHalfWidthPunctuation(html: string): string {
-  // 只替换标签之间的文本内容，不碰 style="..." 等 HTML 属性
-  let result = ""
-  let inTag = false
-  let inCode = false
-  let buffer = ""
+const SKIP_PUNCT_TAGS = new Set(["code", "pre", "style", "script"])
+const BLOCK_PUNCT_TAGS = new Set(["p", "section", "li", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "td", "th", "figcaption"])
+const CODE_PUNCT_STYLE_RE = /monospace|white-space\s*:\s*pre|courier|consolas|sf mono/i
 
-  for (let i = 0; i < html.length; i++) {
-    const ch = html[i]
-
-    if (ch === "<") {
-      // 遇到标签开始，先处理之前缓存的文本
-      if (buffer && !inCode) {
-        result += fixTextPunctuation(buffer)
-      } else {
-        result += buffer
-      }
-      buffer = ""
-      inTag = true
-      result += ch
-      continue
-    }
-
-    if (ch === ">") {
-      result += ch
-      inTag = false
-      // 检测代码块开始/结束
-      if (result.endsWith('<code>') || result.endsWith('<pre>') || result.endsWith('<span style="font-family:monospace') || result.endsWith('</code>') || result.endsWith('</pre>')) {
-        inCode = !inCode
-      }
-      continue
-    }
-
-    if (inTag) {
-      result += ch
-    } else {
-      buffer += ch
-    }
-  }
-
-  // 处理最后的缓冲区
-  if (buffer) {
-    result += (inCode ? buffer : fixTextPunctuation(buffer))
-  }
-
-  return result
+interface QuoteState {
+  doubleCount: number
+  singleCount: number
 }
 
-function fixTextPunctuation(text: string): string {
-  // 转换英文直引号为中文全角弯引号
-  // 规则：交替使用 ""，奇数个用 "，偶数个用 "
+/** 修正正文中的半角标点为全角（仅处理非代码区域的文本节点，按块级元素追踪引号配对） */
+function fixHalfWidthPunctuation(html: string): string {
+  try {
+    const doc = new DOMParser().parseFromString(html, "text/html")
+
+    function walk(node: Node, quoteState: QuoteState): void {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const val = node.nodeValue
+        if (val) {
+          const fixed = fixTextPunctuation(val, quoteState)
+          if (fixed !== val) {
+            node.nodeValue = fixed
+          }
+        }
+        return
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return
+
+      const el = node as HTMLElement
+      const tag = el.tagName.toLowerCase()
+      const style = el.getAttribute("style") || ""
+      if (SKIP_PUNCT_TAGS.has(tag) || CODE_PUNCT_STYLE_RE.test(style)) {
+        return
+      }
+
+      const nextState: QuoteState = BLOCK_PUNCT_TAGS.has(tag)
+        ? { doubleCount: 0, singleCount: 0 }
+        : quoteState
+
+      for (const child of Array.from(el.childNodes)) {
+        walk(child, nextState)
+      }
+    }
+
+    walk(doc.body, { doubleCount: 0, singleCount: 0 })
+    return doc.body.innerHTML
+  } catch {
+    return html
+  }
+}
+
+function fixTextPunctuation(text: string, quoteState: QuoteState): string {
   // 先处理连续三点 → 省略号
-  text = text.replace(/\.\.\./g, "\u2026")
+  const normalized = text.replace(/\.\.\./g, "\u2026")
+  const chars = Array.from(normalized)
   let result = ""
-  let quoteCount = 0
-  for (const ch of text) {
+
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i]
     if (ch === '"') {
-      quoteCount++
-      result += quoteCount % 2 === 1 ? "\u201C" : "\u201D"
+      quoteState.doubleCount++
+      result += quoteState.doubleCount % 2 === 1 ? "\u201C" : "\u201D"
     } else if (ch === "'") {
-      result += "\u2018"
+      const prev = i > 0 ? chars[i - 1] : ""
+      const next = i + 1 < chars.length ? chars[i + 1] : ""
+      // 保留英文缩写/所有格中的撇号（如 don't、it's）
+      if (/[A-Za-z]/.test(prev) && /[A-Za-z]/.test(next)) {
+        result += ch
+      } else {
+        quoteState.singleCount++
+        result += quoteState.singleCount % 2 === 1 ? "\u2018" : "\u2019"
+      }
     } else if (ch === "," && /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/.test(result.slice(-1))) {
       result += "\uFF0C"
     } else if (ch === "." && /[\u4e00-\u9fff]/.test(result.slice(-1))) {
@@ -743,47 +774,46 @@ function fixTextPunctuation(text: string): string {
   return result
 }
 
-/** 确保输出末尾有空行（</section> 前至少有一个 <br>） */
-
 function ensureSpanLeaf(html: string) {
   try {
-    var doc = new DOMParser().parseFromString(html, "text/html")
+    const doc = new DOMParser().parseFromString(html, "text/html")
     // 1. 展开含元素子节点的非法 leaf：微信要求 leaf 内只能有纯文本，
     //    若 leaf 内嵌套带样式标签（如 <span leaf=""><span style="border-bottom…">文字</span></span>），
     //    粘贴到公众号后内部样式会被忽略 → 下划线/加粗失效。
     //    装饰空元素 <span leaf=""><br></span> 是合法形式，保留不动。
-    var leafSpans = doc.body.querySelectorAll('span[leaf]')
-    for (var i = leafSpans.length - 1; i >= 0; i--) {
-      var ls = leafSpans[i]
-      var hasRealElement = false
-      for (var j = 0; j < ls.childNodes.length; j++) {
-        var c = ls.childNodes[j]
+    const leafSpans = doc.body.querySelectorAll('span[leaf]')
+    for (let i = leafSpans.length - 1; i >= 0; i--) {
+      const ls = leafSpans[i]
+      let hasRealElement = false
+      for (let j = 0; j < ls.childNodes.length; j++) {
+        const c = ls.childNodes[j]
         if (c.nodeType === Node.ELEMENT_NODE && c.nodeName !== 'BR') { hasRealElement = true; break }
       }
       if (!hasRealElement || !ls.parentNode) continue
       // unwrap：子节点全部上提到父级后删除 leaf，随后由第 2 步统一对文本重包 leaf
-      var parent = ls.parentNode
+      const parent = ls.parentNode
       while (ls.firstChild) parent.insertBefore(ls.firstChild, ls)
       parent.removeChild(ls)
     }
     // 2. 文本节点包 leaf
-    var walk = document.createTreeWalker(doc.body, 4)
-    var nodes = []
+    const walk = document.createTreeWalker(doc.body, 4)
+    const nodes: Node[] = []
     while (walk.nextNode()) nodes.push(walk.currentNode)
-    for (var i = nodes.length - 1; i >= 0; i--) {
-      var n = nodes[i]
-      var txt = (n.textContent || "").trim()
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const n = nodes[i]
+      const txt = (n.textContent || "").trim()
       if (!txt || !n.parentElement) continue
       if (n.parentElement.tagName === "SPAN" && n.parentElement.hasAttribute("leaf")) continue
-      var s = doc.createElement("span")
+      const s = doc.createElement("span")
       s.setAttribute("leaf", "")
       s.textContent = n.textContent
       n.parentElement.replaceChild(s, n)
     }
     return doc.body.innerHTML
-  } catch (e) { return html }
+  } catch { return html }
 }
 
+/** 确保输出末尾有空行（</section> 前至少有一个 <br>） */
 function ensureTrailingLineBreak(html: string): string {
   // 在 </section> 之前插入 <br>，确保复制到公众号后可继续输入内容
   // 只插一个，避免多渲染时重复叠加

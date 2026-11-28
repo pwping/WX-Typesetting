@@ -15,7 +15,16 @@ function getOrCreateSalt(): string {
   return salt
 }
 
-function deriveKey(): string {
+function deriveStableKey(): string {
+  const salt = getOrCreateSalt()
+  const origin = typeof location !== 'undefined' ? location.origin : ''
+  return CryptoJS.PBKDF2(origin, salt, {
+    keySize: 256 / 32,
+    iterations: 1000,
+  }).toString()
+}
+
+function deriveLegacyKey(): string {
   const salt = getOrCreateSalt()
   const fingerprint = [
     navigator.userAgent,
@@ -27,6 +36,22 @@ function deriveKey(): string {
     keySize: 256 / 32,
     iterations: 1000,
   }).toString()
+}
+
+function decryptWithFallback(encrypted: string): { value: string; migrated: boolean } | null {
+  try {
+    const value = CryptoJS.AES.decrypt(encrypted, deriveStableKey()).toString(CryptoJS.enc.Utf8)
+    if (value) return { value, migrated: false }
+  } catch {
+    // 尝试旧版浏览器指纹密钥
+  }
+  try {
+    const value = CryptoJS.AES.decrypt(encrypted, deriveLegacyKey()).toString(CryptoJS.enc.Utf8)
+    if (value) return { value, migrated: true }
+  } catch {
+    // 解密失败
+  }
+  return null
 }
 
 interface StoredUniversalConfig {
@@ -48,7 +73,7 @@ export function saveUniversalApiConfig(config: ApiKeyConfig): void {
     protocol: config.protocol,
     baseUrl: config.baseUrl.trim(),
     modelId: config.modelId.trim(),
-    encryptedKey: CryptoJS.AES.encrypt(config.apiKey.trim(), deriveKey()).toString(),
+    encryptedKey: CryptoJS.AES.encrypt(config.apiKey.trim(), deriveStableKey()).toString(),
   }
   localStorage.setItem(UNIVERSAL_STORAGE_KEY, JSON.stringify(payload))
 }
@@ -59,17 +84,19 @@ export function getUniversalApiConfig(): ApiKeyConfig | null {
     try {
       const parsed = JSON.parse(raw) as Partial<StoredUniversalConfig>
       if (!parsed.encryptedKey) return null
-      const decrypted = CryptoJS.AES.decrypt(parsed.encryptedKey, deriveKey()).toString(
-        CryptoJS.enc.Utf8,
-      )
+      const decrypted = decryptWithFallback(parsed.encryptedKey)
       if (!decrypted) return null
       const protocol: ApiProtocol = parsed.protocol === 'anthropic' ? 'anthropic' : 'openai'
-      return {
+      const config: ApiKeyConfig = {
         protocol,
         baseUrl: parsed.baseUrl || '',
         modelId: parsed.modelId || '',
-        apiKey: decrypted,
+        apiKey: decrypted.value,
       }
+      if (decrypted.migrated) {
+        saveUniversalApiConfig(config)
+      }
+      return config
     } catch {
       return null
     }
@@ -95,16 +122,14 @@ function migrateLegacyApiConfig(): ApiKeyConfig | null {
     if (!candidateId || !legacy[candidateId]) return null
 
     const entry = legacy[candidateId]
-    const decrypted = CryptoJS.AES.decrypt(entry.encryptedKey, deriveKey()).toString(
-      CryptoJS.enc.Utf8,
-    )
+    const decrypted = decryptWithFallback(entry.encryptedKey)
     if (!decrypted) return null
 
     const migrated: ApiKeyConfig = {
       protocol: 'openai',
       baseUrl: LEGACY_PROVIDER_BASE_URLS[candidateId] || 'https://api.deepseek.com/v1',
       modelId: entry.modelId || 'deepseek-chat',
-      apiKey: decrypted,
+      apiKey: decrypted.value,
     }
     saveUniversalApiConfig(migrated)
     return migrated
@@ -125,7 +150,7 @@ interface StoredSecrets {
 export function saveSecret(name: string, value: string): void {
   const all = getAllSecrets()
   all[name] = {
-    encryptedValue: CryptoJS.AES.encrypt(value, deriveKey()).toString(),
+    encryptedValue: CryptoJS.AES.encrypt(value, deriveStableKey()).toString(),
   }
   localStorage.setItem(SECRET_KEY, JSON.stringify(all))
 }
@@ -134,13 +159,12 @@ export function getSecret(name: string): string | null {
   const all = getAllSecrets()
   const entry = all[name]
   if (!entry) return null
-  try {
-    return CryptoJS.AES.decrypt(entry.encryptedValue, deriveKey()).toString(
-      CryptoJS.enc.Utf8,
-    )
-  } catch {
-    return null
+  const decrypted = decryptWithFallback(entry.encryptedValue)
+  if (!decrypted) return null
+  if (decrypted.migrated) {
+    saveSecret(name, decrypted.value)
   }
+  return decrypted.value
 }
 
 export function deleteSecret(name: string): void {

@@ -192,25 +192,3 @@ export async function buildCustomThemePrompt(
     ],
   }
 }
-
-export async function buildRichTextToMarkdownPrompt(html: string): Promise<string> {
-  return [
-    "请将以下富文本 HTML 转换为干净的 Markdown。",
-    "",
-    "要求：",
-    "1. 保留所有标题层级（h1→#，h2→##，h3→###）",
-    "2. 粗体→**，斜体→*，下划线→<u>，删除线→~~",
-    "3. 图片→![](src)，保留原始 URL",
-    "4. 列表→- 或 1.",
-    "5. 引用→>",
-    "6. 代码块用三反引号围栏包裹",
-    "7. 表格→markdown 表格",
-    "8. 剥离所有样式属性和 span 嵌套",
-    "9. 剔除剪存工具元信息（原文链接/剪存时间等）",
-    "10. 不要增删改写原文实质内容，只做格式转换",
-    "",
-    "---",
-    "",
-    html,
-  ].join("\n")
-}

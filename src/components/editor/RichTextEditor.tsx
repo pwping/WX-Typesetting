@@ -13,6 +13,10 @@ import { ImageUpload } from './ImageUploadExtension'
 import { useEffect, useRef } from 'react'
 import { NodeSelection } from '@tiptap/pm/state'
 
+function stripImageUploadPlaceholders(html: string): string {
+  return html.replace(/<div[^>]*\bdata-upload-id="[^"]*"[^>]*>(?:[\s\S]*?<\/div>)?/gi, '')
+}
+
 export function RichTextEditor() {
   const richTextHtml = useEditorStore((s) => s.richTextHtml)
   const setRichTextHtml = useEditorStore((s) => s.setRichTextHtml)
@@ -40,17 +44,22 @@ export function RichTextEditor() {
       Highlight,
       ImageUpload,
     ],
-    // 用持久化的内容初始化，刷新后内容不会丢失
-    content: richTextHtml || '',
+    // 用持久化的内容初始化，并清理可能残留的临时上传占位节点
+    content: stripImageUploadPlaceholders(richTextHtml || ''),
     onUpdate: ({ editor }) => {
       // 空文档（仅剩空段落 <p></p> / placeholder）归一化为 ''，避免清空后残留 <p></p>
-      setRichTextHtml(editor.isEmpty ? '' : editor.getHTML())
+      if (editor.isEmpty) {
+        setRichTextHtml('')
+        return
+      }
+      const cleaned = stripImageUploadPlaceholders(editor.getHTML())
+      setRichTextHtml(cleaned === '<p></p>' ? '' : cleaned)
     },
     editorProps: {
       attributes: {
         class: 'prose prose-sm max-w-none',
       },
-      handleClick(view, pos, event) {
+      handleClick(view, _pos, event) {
         // Tiptap 3 的 image 节点不是 atom，ProseMirror 单击不会自动选中
         // 这里在点击图片时手动创建 NodeSelection，让选中高亮生效
         const target = event.target as HTMLElement | null

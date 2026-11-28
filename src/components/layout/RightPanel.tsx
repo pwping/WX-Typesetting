@@ -7,63 +7,90 @@ import { domToPng, domToCanvas } from "modern-screenshot"
 import { useDialogFlash } from "../../hooks/useDialogFlash"
 import { createPortal } from "react-dom"
 
+const IFRAME_THROTTLE_MS = 150
+
 export function RightPanel() {
   const generatedHtml = useEditorStore((s) => s.generatedHtml)
   const streamStatus = useEditorStore((s) => s.streamStatus)
   const streamProgress = useEditorStore((s) => s.streamProgress)
   const validationResult = useEditorStore((s) => s.validationResult)
   const selectedThemeId = useThemeStore((s) => s.selectedThemeId)
-  const getAllThemes = useThemeStore((s) => s.getAllThemes)
+  const builtinThemes = useThemeStore((s) => s.builtinThemes)
+  const customThemes = useThemeStore((s) => s.customThemes)
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const [copied, setCopied] = useState(false)
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const iframeTimerRef = useRef<number | null>(null)
+  const lastIframeWriteRef = useRef(0)
   const [capturing, setCapturing] = useState(false)
   const [showScreenshotDialog, setShowScreenshotDialog] = useState(false)
   const { ref: screenshotPanelRef, backdropProps: screenshotBackdropProps } = useDialogFlash<HTMLDivElement>(showScreenshotDialog)
 
-  const allThemes = getAllThemes()
-  const theme = Array.isArray(allThemes) ? allThemes.find((t) => t && t.id === selectedThemeId) : undefined
+  const theme = [...builtinThemes, ...customThemes].find((t) => t && t.id === selectedThemeId)
   const isLoading = streamStatus === "streaming" && !generatedHtml
 
-  // 写入 iframe 内容，仅当 generatedHtml 变化时触发；重写前保存滚动位置，重写后恢复
   useEffect(() => {
-    if (iframeRef.current && generatedHtml) {
-      const doc = iframeRef.current.contentDocument
-      if (doc) {
-        const win = iframeRef.current.contentWindow
-        const savedScrollY = win?.scrollY || 0
-        doc.open()
-        doc.write("<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>body{margin:0;padding:10px;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;}.gzh-wrapper{max-width:677px;margin:0 auto;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.08);}</style></head><body><div class=\"gzh-wrapper\">" + generatedHtml + "</div></body></html>")
-        doc.close()
-        requestAnimationFrame(() => {
-          try {
-            const win = iframeRef.current?.contentWindow
-            if (win) {
-              win.scrollTo(0, savedScrollY)
-            }
-          } catch {
-            // 跨域安全限制时忽略
-          }
-        })
-      }
+    return () => {
+      if (copyTimer.current) clearTimeout(copyTimer.current)
+      if (iframeTimerRef.current !== null) window.clearTimeout(iframeTimerRef.current)
     }
-  }, [generatedHtml])
+  }, [])
 
-  // 实时渲染中自动跟随最新内容滚动到底部
+  // 写入 iframe 内容：流式输出时节流刷新并自动滚到底部；非流式时立即写入并保留滚动位置
   useEffect(() => {
-    if (streamStatus === "streaming" && generatedHtml) {
+    if (!generatedHtml) return
+
+    const writeIframe = (html: string, scrollToBottom: boolean) => {
+      const iframe = iframeRef.current
+      const doc = iframe?.contentDocument
+      if (!iframe || !doc) return
+      const win = iframe.contentWindow
+      const savedScrollY = win?.scrollY || 0
+      doc.open()
+      doc.write("<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>body{margin:0;padding:10px;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;}.gzh-wrapper{max-width:677px;margin:0 auto;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.08);}</style></head><body><div class=\"gzh-wrapper\">" + html + "</div></body></html>")
+      doc.close()
       requestAnimationFrame(() => {
         try {
-          const win = iframeRef.current?.contentWindow
-          if (win) {
-            win.scrollTo(0, win.document.body.scrollHeight)
+          const w = iframeRef.current?.contentWindow
+          if (w) {
+            w.scrollTo(0, scrollToBottom ? w.document.body.scrollHeight : savedScrollY)
           }
         } catch {
           // 跨域安全限制时忽略
         }
       })
     }
-  }, [streamStatus, generatedHtml])
+
+    if (iframeTimerRef.current !== null) {
+      window.clearTimeout(iframeTimerRef.current)
+      iframeTimerRef.current = null
+    }
+
+    if (streamStatus === "streaming") {
+      const now = Date.now()
+      const elapsed = now - lastIframeWriteRef.current
+      if (lastIframeWriteRef.current === 0 || elapsed >= IFRAME_THROTTLE_MS) {
+        lastIframeWriteRef.current = now
+        writeIframe(generatedHtml, true)
+      } else {
+        iframeTimerRef.current = window.setTimeout(() => {
+          iframeTimerRef.current = null
+          lastIframeWriteRef.current = Date.now()
+          writeIframe(generatedHtml, true)
+        }, IFRAME_THROTTLE_MS - elapsed)
+      }
+    } else {
+      lastIframeWriteRef.current = 0
+      writeIframe(generatedHtml, false)
+    }
+
+    return () => {
+      if (iframeTimerRef.current !== null) {
+        window.clearTimeout(iframeTimerRef.current)
+        iframeTimerRef.current = null
+      }
+    }
+  }, [generatedHtml, streamStatus])
 
   const handleCopy = async () => {
     const ok = await copyHtmlToClipboard(generatedHtml)
@@ -132,18 +159,23 @@ export function RightPanel() {
       const baseName = `截图_${theme?.name || "article"}`
       let part = 1
       for (let top = 0; top < totalH; top += H_RAW, part++) {
+        const sliceRawH = Math.min(H_RAW, totalH - top)
+        const sliceDestH = Math.max(1, Math.round(sliceRawH / 2))
         const c = document.createElement("canvas")
         c.width = W
-        c.height = H
+        c.height = sliceDestH
         const ctx = c.getContext("2d")!
         ctx.fillStyle = "#ffffff"
-        ctx.fillRect(0, 0, W, H)
+        ctx.fillRect(0, 0, W, sliceDestH)
         // 从 2x 源采样缩放到逻辑尺寸，保持清晰度
-        ctx.drawImage(canvas, 0, top, W_RAW, H_RAW, 0, 0, W, H)
+        ctx.drawImage(canvas, 0, top, W_RAW, sliceRawH, 0, 0, W, sliceDestH)
         const link = document.createElement("a")
         link.download = `${baseName}_${part}.png`
         link.href = c.toDataURL("image/png")
         link.click()
+        if (top + H_RAW < totalH) {
+          await new Promise((r) => setTimeout(r, 150))
+        }
       }
     } catch (err) { console.error("截贴图失败:", err) }
     finally { document.body.removeChild(container); setCapturing(false) }
@@ -228,7 +260,7 @@ export function RightPanel() {
       </div>
 
       <ValidationFooter
-        result={validationResult || { passed: false, errors: [], warnings: [], spanLeafCount: 0 }}
+        result={validationResult}
         status={streamStatus}
         progress={streamProgress}
       />
@@ -326,11 +358,27 @@ function ValidationFooter({
   status,
   progress,
 }: {
-  result: ValidationResult
+  result: ValidationResult | null
   status: StreamStatus
   progress: string
 }) {
   const [showWarnings, setShowWarnings] = useState(false)
+
+  if (!result) {
+    return (
+      <div className="border-t border-app-border bg-app-surface px-4 py-3">
+        <div className="flex items-center gap-3 text-[10px]">
+          <span className="flex items-center gap-1 font-medium text-app-text-tertiary">
+            <span className="h-1.5 w-1.5 rounded-full bg-app-text-tertiary" />
+            {status === "streaming" ? "排版渲染中…" : "等待排版校验"}
+          </span>
+          {status === "error" && (
+            <span className="ml-auto text-red-500">{progress}</span>
+          )}
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="border-t border-app-border bg-app-surface px-4 py-3">

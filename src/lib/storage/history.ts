@@ -24,7 +24,3 @@ export async function deleteHistory(id: string): Promise<void> {
 export async function clearAllHistory(): Promise<void> {
   await db.history.clear()
 }
-
-export async function getHistoryCount(): Promise<number> {
-  return db.history.count()
-}

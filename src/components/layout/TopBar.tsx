@@ -23,7 +23,6 @@ export function TopBar() {
   const [deleteTarget, setDeleteTarget] = useState<ThemeMeta | null>(null)
   const [showHistory, setShowHistory] = useState(false)
   const { ref: deletePanelRef, backdropProps: deleteBackdropProps } = useDialogFlash<HTMLDivElement>(Boolean(deleteTarget))
-  const allThemes = [...builtinThemes, ...customThemes]
   // UI 换肤只取前 3 个主题色
   const uiThemeColors = builtinThemes.slice(0, 3)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -169,8 +168,16 @@ function ThemeCard({
   onDelete?: () => void
 }) {
   return (
-    <button
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onClick}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onClick()
+        }
+      }}
       data-theme-id={theme.id}
       title={`${theme.name} · ${theme.scene}`}
       className={`group relative flex h-[60px] min-w-[120px] flex-col items-start justify-center gap-1.5 rounded-lg border-2 px-3 transition ${
@@ -180,7 +187,13 @@ function ThemeCard({
       }`}
     >
       {!theme.isBuiltin ? (
-        <span className="absolute right-0 top-0 z-10 -translate-y-1/2 rounded-full bg-app-accent px-1.5 py-0.5 text-[8px] font-semibold text-white shadow-sm">自定义</span>
+        <span
+          className={`absolute right-0 top-0 z-10 -translate-y-1/2 rounded-full bg-app-accent px-1.5 py-0.5 text-[8px] font-semibold text-white shadow-sm ${
+            onDelete ? 'transition group-hover:pointer-events-none group-hover:opacity-0' : ''
+          }`}
+        >
+          自定义
+        </span>
       ) : (
         <span className="absolute right-0 top-0 z-10 -translate-y-1/2 rounded-full bg-app-accent px-1.5 py-0.5 text-[8px] font-semibold text-white shadow-sm">内置</span>
       )}
@@ -198,8 +211,9 @@ function ThemeCard({
       </span>
       {onDelete && (
         <button
+          type="button"
           onClick={(e) => { e.stopPropagation(); onDelete() }}
-          className="absolute top-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-red-50 text-red-400 opacity-0 transition group-hover:opacity-100 hover:bg-red-100"
+          className="absolute top-1 right-1 z-20 flex h-4 w-4 items-center justify-center rounded-full bg-red-50 text-red-400 opacity-0 transition group-hover:opacity-100 hover:bg-red-100"
           title="删除主题"
         >
           <svg className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -207,7 +221,7 @@ function ThemeCard({
           </svg>
         </button>
       )}
-    </button>
+    </div>
   )
 }
 

@@ -22,7 +22,6 @@ interface SettingsState {
   imgbbKey: string
   imgbbExpiration: number
   balanceAlertMessage: string
-  keyVersion: number
 
   loadSettings: () => void
   saveApiConfig: (config: ApiKeyConfig) => void
@@ -31,8 +30,6 @@ interface SettingsState {
   setShowCustomThemeDialog: (show: boolean) => void
   setShowBalanceAlert: (show: boolean, message?: string) => void
   getApiKeyConfig: () => ApiKeyConfig | null
-  getHtmlRenderConfig: () => ApiKeyConfig | null
-  getVisionConfig: () => ApiKeyConfig | null
   loadImgbbConfig: () => void
   saveImgbbConfig: (apiKey: string, expiration: number) => void
   clearImgbbConfig: () => void
@@ -56,7 +53,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   showImgbbDialog: false,
   imgbbKey: '',
   imgbbExpiration: 0,
-  keyVersion: 0,
 
   loadSettings: () => {
     const stored = getUniversalApiConfig()
@@ -93,7 +89,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       modelId: normalized.modelId,
       apiKey: normalized.apiKey,
       isKeyValid: isConfigComplete(normalized),
-      keyVersion: get().keyVersion + 1,
     })
   },
 
@@ -105,7 +100,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       modelId: '',
       apiKey: '',
       isKeyValid: false,
-      keyVersion: get().keyVersion + 1,
     })
   },
 
@@ -117,7 +111,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   loadImgbbConfig: () => {
     const apiKey = getSecret('imgbb_api_key') || ''
     const expirationStr = getSecret('imgbb_expiration') || '0'
-    set({ imgbbKey: apiKey, imgbbExpiration: parseInt(expirationStr) || 0 })
+    set({ imgbbKey: apiKey, imgbbExpiration: parseInt(expirationStr, 10) || 0 })
   },
   saveImgbbConfig: (apiKey, expiration) => {
     saveSecret('imgbb_api_key', apiKey)
@@ -139,13 +133,5 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       modelId: state.modelId.trim(),
       apiKey: state.apiKey.trim(),
     }
-  },
-
-  getHtmlRenderConfig: (): ApiKeyConfig | null => {
-    return get().getApiKeyConfig()
-  },
-
-  getVisionConfig: (): ApiKeyConfig | null => {
-    return get().getApiKeyConfig()
   },
 }))

@@ -4,7 +4,6 @@ export function markdownToHtml(md: string): string {
   let html = ""
   let inCodeBlock = false
   let codeContent = ""
-  let codeLang = ""
 
   const escapeHtml = (s: string) =>
     s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -17,11 +16,9 @@ export function markdownToHtml(md: string): string {
       if (inCodeBlock) {
         html += `<pre style="background:#1E293B;color:#E2E8F0;padding:12px 16px;border-radius:8px;overflow-x:auto;font-size:12px;line-height:1.6;margin:8px 0;"><code>${codeContent}</code></pre>`
         codeContent = ""
-        codeLang = ""
         inCodeBlock = false
       } else {
         inCodeBlock = true
-        codeLang = line.trim().slice(3).trim()
       }
       continue
     }
@@ -102,11 +99,14 @@ function stripHtmlComments(html: string): string {
 /** 裁剪 HTML 字符串，只保留第一个真实标签到最后一个闭合标签之间的内容，
  *  去掉开头/结尾的说明文字（提示词/思考内容） */
 function trimToHtmlRange(html: string): string {
-  let clean = stripHtmlComments(html).trim()
+  const clean = stripHtmlComments(html).trim()
   const firstTagIdx = clean.search(/<[a-zA-Z][^>]*>/)
   if (firstTagIdx === -1) return clean
   const lastClose = clean.match(/<\/[a-zA-Z][^>]*>\s*$/)
-  const endIdx = lastClose ? (lastClose.index ?? 0) + lastClose[0].length : clean.lastIndexOf('>')
+  const lastGt = clean.lastIndexOf('>')
+  const endIdx = lastClose
+    ? (lastClose.index ?? 0) + lastClose[0].length
+    : (lastGt !== -1 ? lastGt + 1 : -1)
   if (endIdx <= firstTagIdx) return clean
   return clean.substring(firstTagIdx, endIdx).trim()
 }

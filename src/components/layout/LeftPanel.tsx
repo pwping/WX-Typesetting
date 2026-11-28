@@ -7,11 +7,7 @@ import { streamChat } from "../../lib/llm/client"
 import { useDialogFlash } from "../../hooks/useDialogFlash"
 
 function countChars(html: string): number {
-  return countContentChars(html)
-}
-
-function countContentChars(text: string): number {
-  return text
+  return html
     .replace(/<[^>]+>/g, '')   // 去 HTML 标签
     .replace(/&nbsp;/g, ' ')    // 空格占位
     .replace(/&amp;/g, ' ')     // & 符号
@@ -21,14 +17,11 @@ function countContentChars(text: string): number {
     .length
 }
 
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;')
-}
+const IMGBB_EXPIRE_PRESETS = [
+  { label: '6小时', value: '21600' },
+  { label: '1天', value: '86400' },
+  { label: '3天', value: '259200' },
+]
 
 export function LeftPanel() {
   const richTextHtml = useEditorStore((s) => s.richTextHtml)
@@ -36,14 +29,13 @@ export function LeftPanel() {
   const generatedHtml = useEditorStore((s) => s.generatedHtml)
   const setMarkdown = useEditorStore((s) => s.setMarkdown)
   const setAiGeneratedContent = useEditorStore((s) => s.setAiGeneratedContent)
-  const getHtmlRenderConfig = useSettingsStore((s) => s.getHtmlRenderConfig)
+  const getApiKeyConfig = useSettingsStore((s) => s.getApiKeyConfig)
   const setLeftPanelOpen = useEditorStore((s) => s.setLeftPanelOpen)
   const setClearConfirmOpen = useEditorStore((s) => s.setClearConfirmOpen)
   const setShowApiKeyDialog = useSettingsStore((s) => s.setShowApiKeyDialog)
   const imgbbKey = useSettingsStore((s) => s.imgbbKey)
   const showImgbbDialog = useSettingsStore((s) => s.showImgbbDialog)
   const setShowImgbbDialog = useSettingsStore((s) => s.setShowImgbbDialog)
-
 
   const [prompt, setPrompt] = useState(() => localStorage.getItem('gzh_prompt_draft') || "")
   const [generating, setGenerating] = useState(false)
@@ -85,12 +77,13 @@ export function LeftPanel() {
     abortRef.current?.abort()
     setGenerating(false)
     setGenProgress("")
+    setReasoningText("")
   }
 
   const handleGenerate = async () => {
     if (!prompt.trim()) return
 
-    const config = getHtmlRenderConfig()
+    const config = getApiKeyConfig()
     if (!config) {
       setShowApiKeyDialog(true)
       return
@@ -107,7 +100,6 @@ export function LeftPanel() {
     abortRef.current = controller
 
     try {
-      let fullText = ""
       await streamChat(
         config,
         [
@@ -131,11 +123,9 @@ export function LeftPanel() {
             streamCountRef.current = 0
             setReasoningText("")
             setAiGeneratedContent('<p style="color:#9CA3AF;font-size:10px;">正在生成正文...</p>')
-            setAiGeneratedContent('<p style="color:#9CA3AF;font-size:10px;">正在生成正文...</p>')
             setGenProgress("生成正文")
           },
           onToken: (token) => {
-            fullText += token
             // 每收到 3 个 token 更新一次编辑器，让用户实时看到内容在填充
             streamBufferRef.current += token
             streamCountRef.current++
@@ -255,7 +245,7 @@ export function LeftPanel() {
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()
                 if (generating) handleStop()
                 else handleGenerate()
@@ -314,22 +304,36 @@ export function LeftPanel() {
 /** ImgBB 图床配置弹窗 */
 function ImgbbDialog() {
   const imgbbKey = useSettingsStore((s) => s.imgbbKey)
+  const imgbbExpiration = useSettingsStore((s) => s.imgbbExpiration)
   const saveImgbbConfig = useSettingsStore((s) => s.saveImgbbConfig)
   const clearImgbbConfig = useSettingsStore((s) => s.clearImgbbConfig)
   const setShowImgbbDialog = useSettingsStore((s) => s.setShowImgbbDialog)
   const [key, setKey] = useState(imgbbKey)
   const [showKey, setShowKey] = useState(false)
-  const [expirePreset, setExpirePreset] = useState('')
-  const [customDays, setCustomDays] = useState('')
+  const [expirePreset, setExpirePreset] = useState(() => {
+    if (!imgbbExpiration || imgbbExpiration <= 0) return ''
+    const expStr = String(imgbbExpiration)
+    return IMGBB_EXPIRE_PRESETS.some((p) => p.value === expStr) ? expStr : 'custom'
+  })
+  const [customDays, setCustomDays] = useState(() => {
+    if (!imgbbExpiration || imgbbExpiration <= 0) return ''
+    const expStr = String(imgbbExpiration)
+    if (IMGBB_EXPIRE_PRESETS.some((p) => p.value === expStr)) return ''
+    return String(Math.max(1, Math.round(imgbbExpiration / 86400)))
+  })
   const { ref: imgbbPanelRef, backdropProps } = useDialogFlash<HTMLDivElement>(true)
 
   const calcExpiration = (): number => {
-    if (expirePreset === 'custom' && customDays) return parseInt(customDays) * 86400
-    if (expirePreset) return parseInt(expirePreset)
+    if (expirePreset === 'custom') {
+      const days = parseInt(customDays, 10)
+      return days > 0 ? days * 86400 : 0
+    }
+    if (expirePreset) return parseInt(expirePreset, 10) || 0
     return 0
   }
   const handleSave = () => {
-    if (!key.trim()) { clearImgbbConfig() } else { saveImgbbConfig(key, calcExpiration()) }
+    const trimmedKey = key.trim()
+    if (!trimmedKey) { clearImgbbConfig() } else { saveImgbbConfig(trimmedKey, calcExpiration()) }
     setShowImgbbDialog(false)
   }
 
@@ -373,13 +377,9 @@ function ImgbbDialog() {
             </div>
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-app-text-secondary">过去时长，默认无限时长(可选)</label>
+            <label className="mb-1 block text-[11px] font-medium text-app-text-secondary">过期时长，默认无限时长(可选)</label>
             <div className="flex gap-1.5">
-              {[
-                { label: '6小时', value: '21600' },
-                { label: '1天', value: '86400' },
-                { label: '3天', value: '259200' },
-              ].map((p) => (
+              {IMGBB_EXPIRE_PRESETS.map((p) => (
                 <button
                   key={p.value}
                   onClick={() => { setExpirePreset(expirePreset === p.value ? '' : p.value); setCustomDays('') }}

@@ -185,7 +185,7 @@ async function parseHttpError(response: Response, config: ApiKeyConfig): Promise
 function handleSseData(
   protocol: ApiProtocol,
   data: string,
-  state: { fullText: string; finishReason: string },
+  state: { fullText: string; finishReason: string; hasReasoning: boolean },
   callbacks: StreamCallbacks,
 ): 'done' | 'continue' {
   if (data === '[DONE]') {
@@ -208,9 +208,10 @@ function handleSseData(
     if (json.type === 'content_block_delta') {
       const delta = json.delta
       if (delta?.type === 'thinking_delta' && delta.thinking) {
+        state.hasReasoning = true
         callbacks.onReasoning?.(delta.thinking)
       } else if (delta?.type === 'text_delta' && delta.text) {
-        if (state.fullText === '') {
+        if (state.hasReasoning && state.fullText === '') {
           callbacks.onReasoningEnd?.()
         }
         state.fullText += delta.text
@@ -233,10 +234,11 @@ function handleSseData(
     state.finishReason = choice.finish_reason
   }
   if (reasoningContent) {
+    state.hasReasoning = true
     callbacks.onReasoning?.(reasoningContent)
   }
   if (content) {
-    if (state.fullText === '') {
+    if (state.hasReasoning && state.fullText === '') {
       callbacks.onReasoningEnd?.()
     }
     state.fullText += content
@@ -267,7 +269,7 @@ export async function streamChat(
       signal,
     })
   } catch (e) {
-    if (e instanceof Error && e.name === 'AbortError') {
+    if ((e instanceof Error && e.name === 'AbortError') || signal?.aborted) {
       return
     }
     callbacks.onError(new Error(`网络请求失败：${e instanceof Error ? e.message : '未知错误'}`))
@@ -286,7 +288,7 @@ export async function streamChat(
 
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
-  const state = { fullText: '', finishReason: '' }
+  const state = { fullText: '', finishReason: '', hasReasoning: false }
   let buffer = ''
 
   try {
@@ -306,50 +308,25 @@ export async function streamChat(
         }
       }
     }
+    buffer += decoder.decode()
+    for (const line of buffer.split('\n')) {
+      const trimmed = line.trim()
+      if (!trimmed || !trimmed.startsWith('data:')) continue
+      const data = trimmed.slice(5).trim()
+      if (!data) continue
+      if (handleSseData(config.protocol, data, state, callbacks) === 'done') {
+        return
+      }
+    }
     callbacks.onDone(state.fullText, state.finishReason || undefined)
   } catch (e) {
-    if (e instanceof Error && e.name === 'AbortError') {
-      callbacks.onDone(state.fullText)
+    if ((e instanceof Error && e.name === 'AbortError') || signal?.aborted) {
       return
     }
     callbacks.onError(e instanceof Error ? e : new Error('流式读取失败'))
+  } finally {
+    reader.releaseLock()
   }
-}
-
-export async function chat(
-  config: ApiKeyConfig,
-  messages: ChatMessage[],
-  signal?: AbortSignal,
-): Promise<string> {
-  const { url, headers, body } = buildRequest(config, messages, false)
-  if (!url) {
-    throw new Error('请先配置有效的 Base URL')
-  }
-
-  const response = await fetchWithTimeout(url, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-    signal,
-  })
-
-  if (!response.ok) {
-    throw await parseHttpError(response, config)
-  }
-
-  const json = await response.json()
-  if (config.protocol === 'anthropic') {
-    const blocks = Array.isArray(json.content) ? json.content : []
-    return blocks
-      .filter((b: { type?: string; text?: string }) => b.type === 'text' && b.text)
-      .map((b: { text: string }) => b.text)
-      .join('')
-  }
-  return json.choices?.[0]?.message?.content || ''
-}
-
-export function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 3.5)
 }
 
 /** 测试连接结果：用于 API 配置弹窗里的「测试连接」反馈 */

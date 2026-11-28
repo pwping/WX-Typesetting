@@ -1,11 +1,23 @@
-﻿export async function copyHtmlToClipboard(html: string): Promise<boolean> {
-  // 优先使用现代 Clipboard API，直接写入 HTML——避免 execCommand 和 innerHTML 解析导致样式丢失
+﻿function extractPlainText(html: string): string {
+  const div = document.createElement('div')
+  div.innerHTML = html
+  return div.textContent || ''
+}
+
+function escapeTitle(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+export async function copyHtmlToClipboard(html: string): Promise<boolean> {
+  // 优先使用现代 Clipboard API，直接写入 HTML 与纯文本兜底——避免 execCommand 导致样式丢失
   if (navigator.clipboard && typeof ClipboardItem !== 'undefined') {
     try {
-      const blob = new Blob([html], { type: 'text/html' })
+      const htmlBlob = new Blob([html], { type: 'text/html' })
+      const textBlob = new Blob([extractPlainText(html)], { type: 'text/plain' })
       await navigator.clipboard.write([
         new ClipboardItem({
-          'text/html': blob,
+          'text/html': htmlBlob,
+          'text/plain': textBlob,
         }),
       ])
       return true
@@ -46,7 +58,7 @@ export function downloadHtml(html: string, filename: string): void {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${filename}</title>
+<title>${escapeTitle(filename)}</title>
 </head>
 <body>
 ${html}
@@ -58,5 +70,5 @@ ${html}
   a.href = url
   a.download = filename
   a.click()
-  URL.revokeObjectURL(url)
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }

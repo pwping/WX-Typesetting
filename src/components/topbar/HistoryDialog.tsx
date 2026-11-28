@@ -1,7 +1,7 @@
 ﻿import { useHistoryStore } from "../../store/useHistoryStore"
 import { copyHtmlToClipboard, downloadHtml } from "../../lib/clipboard/copyHtml"
 import { useDialogFlash } from "../../hooks/useDialogFlash"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 const PAGE_SIZE = 10
 
@@ -18,9 +18,16 @@ export function HistoryDialog({ onClose }: { onClose: () => void }) {
   const [previewHtml, setPreviewHtml] = useState<string | null>(null)
   const [previewTitle, setPreviewTitle] = useState("")
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const listFlash = useDialogFlash<HTMLDivElement>(true)
   const previewFlash = useDialogFlash<HTMLDivElement>(Boolean(previewHtml))
   const confirmFlash = useDialogFlash<HTMLDivElement>(Boolean(confirmAction))
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    }
+  }, [])
 
   const totalPages = Math.ceil(records.length / PAGE_SIZE)
   const pageRecords = records.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
@@ -195,7 +202,8 @@ export function HistoryDialog({ onClose }: { onClose: () => void }) {
                   onClick={async () => {
                     const ok = await copyHtmlToClipboard(previewHtml)
                     if (ok) setCopiedId("preview")
-                    setTimeout(() => setCopiedId(null), 2000)
+                    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+                    copyTimerRef.current = setTimeout(() => setCopiedId(null), 2000)
                   }}
                   className="cursor-pointer rounded-lg bg-app-accent px-3 py-1.5 text-[10px] font-semibold text-white transition hover:opacity-90"
                 >
@@ -217,14 +225,14 @@ export function HistoryDialog({ onClose }: { onClose: () => void }) {
                 </button>
               </div>
             </div>
-            <div className="flex-1 overflow-y-auto p-4">
+            <div className="flex-1 overflow-hidden p-4">
               <iframe
                 srcDoc={
                   "<html><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>body{margin:0;padding:16px;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif}.gzh-wrapper{max-width:677px;margin:0 auto;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.08)}</style></head><body><div class=\"gzh-wrapper\">" +
                   previewHtml +
                   "</div></body></html>"
                 }
-                className="h-full min-h-[90vh] w-full rounded-lg border border-app-border bg-white"
+                className="h-[72vh] w-full rounded-lg border border-app-border bg-white"
                 title="历史排版预览"
               />
             </div>

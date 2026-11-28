@@ -1,9 +1,7 @@
 import Dexie, { type Table } from 'dexie'
-import type { Article, TypesetResult, CustomTheme, HistoryRecord } from '../../types'
+import type { CustomTheme, HistoryRecord } from '../../types'
 
 export class AppDatabase extends Dexie {
-  articles!: Table<Article, string>
-  typesetResults!: Table<TypesetResult, string>
   customThemes!: Table<CustomTheme, string>
   history!: Table<HistoryRecord, string>
 
@@ -16,6 +14,10 @@ export class AppDatabase extends Dexie {
     })
     this.version(2).stores({
       history: 'id, title, createdAt',
+    })
+    this.version(3).stores({
+      articles: null,
+      typesetResults: null,
     })
   }
 }

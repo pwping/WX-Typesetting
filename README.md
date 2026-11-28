@@ -1,13 +1,13 @@
 # 🤖 AI 智能排版工作台
 
 <p align="center">
-  <img src="./public/images/1.png" alt="排版工作台概览" width="800" />
+  <img src="./docs/images/1.png" alt="排版工作台概览" width="800" />
   <br/>
   <em>Ai智能排版工作台，6 套内置主题 + 自定义主题一键切换</em>
 </p>
 
 <p align="center">
-  <img src="./public/images/2.png" alt="主题选择与自定义" width="800" />
+  <img src="./docs/images/2.png" alt="主题选择与自定义" width="800" />
   <br/>
   <em>通过文字描述或者上传参考图生成自定义主题</em>
 </p>
@@ -44,27 +44,27 @@
 ## 🖼️ 效果预览
 
 <p align="center">
-  <img src="./public/images/4.jpg" alt="摸鱼绿主题" width="800" />
+  <img src="./docs/images/4.jpg" alt="摸鱼绿主题" width="800" />
   <br/>
   <em>摸鱼绿主题</em>
 </p>
 
 <p align="center">
-  <img src="./public/images/5.jpg" alt="红白色系主题" width="800" />
+  <img src="./docs/images/5.jpg" alt="红白色系主题" width="800" />
   <br/>
   <em>红白色系主题</em>
 </p>
 
 <p align="center">
-  <img src="./public/images/6.jpg" alt="橄榄手记" width="800" />
+  <img src="./docs/images/6.jpg" alt="橄榄手记" width="800" />
   <br/>
   <em>橄榄手记</em>
 </p>
 
 <p align="center">
-  <img src="./public/images/7.png" width="260" style="margin:0 6px" />
-  <img src="./public/images/8.png" width="260" style="margin:0 6px" />
-  <img src="./public/images/9.png" width="260" style="margin:0 6px" />
+  <img src="./docs/images/7.png" width="260" style="margin:0 6px" />
+  <img src="./docs/images/8.png" width="260" style="margin:0 6px" />
+  <img src="./docs/images/9.png" width="260" style="margin:0 6px" />
   <br/>
   <em>石墨极简风、留白禅意风、摸鱼票据风</em>
 </p>
@@ -117,7 +117,7 @@ npm run dev
 4. API Key 使用浏览器指纹加密后存储在 `localStorage`，不上传服务器（所有数据都不上传，统统存在本地）
 5. 所有数据存你本地，你的APIkey放心配置，但有个缺点就是**清除浏览器缓存的时候不要选择清理Cookie** ,如清理cookie所有配置信息和排版历史记录都会被清掉，需重新配置API等信息
 <p align="center">
-  <img src="./public/images/10.png" alt="本地存储说明" />
+  <img src="./docs/images/10.png" alt="本地存储说明" />
   <br/>
   <em>Cookie选项不要选择</em>
 </p>

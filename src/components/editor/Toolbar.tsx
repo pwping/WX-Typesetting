@@ -19,6 +19,7 @@ export function Toolbar({ editor }: ToolbarProps) {
     uploadImage(
       file,
       (url) => {
+        if (editor.isDestroyed) return
         const target = findImageUploadPos(editor, uploadId)
         if (!target) return // 占位已被撤销/删除，不再插入
         editor
@@ -32,6 +33,7 @@ export function Toolbar({ editor }: ToolbarProps) {
           .run()
       },
       (msg) => {
+        if (editor.isDestroyed) return
         const target = findImageUploadPos(editor, uploadId)
         if (target) {
           editor
@@ -71,7 +73,19 @@ export function Toolbar({ editor }: ToolbarProps) {
     { icon: '"', title: '引用', action: () => editor.chain().focus().toggleBlockquote().run(), active: editor.isActive('blockquote') },
     { icon: '</>', title: '代码块', action: () => editor.chain().focus().toggleCodeBlock().run(), active: editor.isActive('codeBlock') },
     { icon: '—', title: '分割线', action: () => editor.chain().focus().setHorizontalRule().run() },
-    { icon: '🔗', title: '链接', action: () => { const url = window.prompt('输入链接 URL:'); if (url) editor.chain().focus().setLink({ href: url }).run() }, active: editor.isActive('link') },
+    {
+      icon: '🔗',
+      title: '链接',
+      action: () => {
+        const raw = window.prompt('输入链接 URL:')
+        const trimmed = raw?.trim()
+        if (!trimmed) return
+        if (/^(javascript|data|vbscript):/i.test(trimmed)) return
+        const href = /^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed) ? trimmed : `https://${trimmed}`
+        editor.chain().focus().setLink({ href }).run()
+      },
+      active: editor.isActive('link'),
+    },
   ]
 
   return (
@@ -115,7 +129,7 @@ export function Toolbar({ editor }: ToolbarProps) {
           className="flex h-7 items-center rounded px-2 text-[11px] text-app-text-secondary transition hover:bg-app-hover disabled:opacity-30" title="重做">↷</button>
       </div>
       <input id="gzh-img-upload" type="file" accept="image/*" className="hidden"
-        onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f) }} />
+        onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = '' }} />
       <ImgbbPrompt show={showImgbbPrompt} onClose={() => setShowImgbbPrompt(false)} />
     </div>
   )
